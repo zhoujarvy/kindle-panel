@@ -1,0 +1,30 @@
+# 运行时数据 / 个人信息
+config.json
+weather_cache.json
+frame.png
+status.json
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# 本地预览与验证产物（保留 docs/screenshot.png）
+preview*.png
+ui_*.png
+settings_*.png
+verify_*.png
+icons_sheet.png
+_verify.py
+
+# 设备端真实地址（只提交 .example）
+kindle/sidecard.host
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

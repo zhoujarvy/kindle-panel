@@ -1,0 +1,12 @@
+{
+  "city": "北京",
+  "latitude": 39.9042,
+  "longitude": 116.4074,
+  "interval": 900,
+  "note": "日历 · 天气",
+  "auto_refresh_weather": true,
+  "visible": 1,
+  "run": 1,
+  "ui_refresh": 3600,
+  "clock_style": "bold"
+}

@@ -1,0 +1,13 @@
+services:
+  kindle-panel:
+    build: .
+    image: kindle-panel:latest
+    container_name: kindle-panel
+    restart: unless-stopped
+    ports:
+      - "9878:9878"
+    volumes:
+      - .:/app
+      - /usr/share/fonts:/usr/share/fonts:ro
+    environment:
+      - TZ=Asia/Shanghai

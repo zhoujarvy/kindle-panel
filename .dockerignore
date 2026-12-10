@@ -1,0 +1,13 @@
+.git/
+__pycache__/
+*.py[cod]
+*.log
+config.json
+weather_cache.json
+frame.png
+status.json
+docs/
+kindle/
+scripts/
+*_preview.png
+verify_*.png

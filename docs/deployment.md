@@ -1,0 +1,165 @@
+# 部署与设备端文档
+
+本文覆盖三种运行方式：本机试跑、NAS 长期部署、Kindle 端配置（浏览器模式 / 图片屏模式）。
+
+---
+
+## 1. 服务端
+
+### 1.1 本机（Windows / macOS / Linux）
+
+```bash
+git clone https://github.com/zhoujarvy/kindle-panel.git
+cd kindle-panel
+python -m pip install -r requirements.txt
+cp config.example.json config.json      # Windows: copy config.example.json config.json
+python app.py
+```
+
+服务监听 `0.0.0.0:9878`。启动时会自动抓一次天气并生成首帧 `frame.png`；抓不到天气不影响启动，界面会显示 `--°`。
+
+- 电脑控制台：<http://localhost:9878/>
+- Kindle 界面：`http://<局域网IP>:9878/kindle/ui`
+- Windows 可双击 `scripts/start_windows.bat`
+
+确认本机局域网 IP：`ipconfig`（Windows）/ `ip addr`（Linux）。Kindle 必须和服务器在同一个网段、能互相访问。
+
+### 1.2 Docker Compose（NAS，推荐）
+
+```bash
+ssh <用户>@<NAS-IP>
+git clone https://github.com/zhoujarvy/kindle-panel.git ~/kindle-panel
+cd ~/kindle-panel
+cp config.example.json config.json
+docker compose up -d --build
+docker logs -f kindle-panel
+curl http://127.0.0.1:9878/ping        # 应返回 pong
+```
+
+compose 做了三件事：
+
+| 配置 | 作用 |
+|---|---|
+| `ports: 9878:9878` | 对外端口 |
+| `.:/app` | 代码目录挂进容器，改完 `docker restart` 即生效，不用重新 build |
+| `/usr/share/fonts:/usr/share/fonts:ro` | 给 `panel_render.py` 提供中文字体 |
+| `restart: unless-stopped` | NAS 重启后自动拉起 |
+
+**镜像拉取失败（401 / 加速源不可用）**：部分 NAS 的 Docker 镜像源会对 `python:3.11-slim` 等 tag 返回 401。可先在 NAS 上手动 `docker pull python:3.12-alpine`，再把 `Dockerfile` 的 `FROM` 改成已缓存的镜像；或改用可用的 registry mirror。本项目依赖很少，任何 Python 3.10+ 基础镜像都可以。
+
+**中文字体**：`panel_render.py` 会按顺序尝试微软雅黑、苹方、Noto CJK、DroidSansFallback。若你的系统字体不在候选列表里，中文会变成方块 —— 把实际路径加进 `_FONT_CANDIDATES` 即可，或在 compose 里把字体所在目录挂到容器内相同路径。浏览器模式不受影响（字体由 Kindle 系统提供）。
+
+**固定地址**：给 NAS 设静态 IP 或在路由器做 DHCP 保留。Kindle 端保存的是 URL，IP 变了就得改一次。
+
+**更新**：
+
+```bash
+cd ~/kindle-panel && git pull
+docker restart kindle-panel       # 依赖没变时不需要重新 build
+# 若 requirements.txt 变了：docker compose up -d --build
+```
+
+`config.json` 被 `.gitignore` 排除，`git pull` 不会覆盖你的城市设置。
+
+> 服务是局域网 HTTP、无鉴权。不要直接端口映射到公网；确实需要外网访问时，请自行加反向代理 + HTTPS + 认证。
+
+---
+
+## 2. Kindle 浏览器模式（推荐，无需越狱）
+
+1. Kindle「设置 → WiFi」连上和服务器同一个网络；
+2. 打开「实验性浏览器」，在地址栏输入 `http://<服务器IP>:9878/kindle/ui`；
+3. 存成书签，以后直接点书签打开；
+4. 点右上角齿轮进入设置页，可以：
+   - 输入任意中英文城市名 →「查找并应用」（自动地理编码）
+   - 选择天气刷新间隔（关闭 / 1 / 5 / 15 / 30 / 60 分钟）
+   - 点击时钟字体，页面内的预览区立即显示效果并应用，不用返回主界面
+
+**时间不准怎么办**：不需要在 Kindle 上改时区。页面显示的时间基准由服务器在每次加载时注入，Kindle 本机时间或时区设置不参与换算。如果显示的时间不对，请检查**服务器**的时区和 NTP 同步状态（容器内 `TZ=Asia/Shanghai`，宿主机 `date` 应为北京时间）。
+
+**返回系统**：按 Kindle 的返回键，或 Menu → 返回主页。
+
+**关于顶部工具栏**：那是 Kindle 系统绘制的浏览器 chrome，网页里的 CSS/JS 无法隐藏。第 4 节给出了系统级的处理思路。
+
+---
+
+## 3. 图片屏模式（可选，需要设备具备 root 能力）
+
+浏览器模式无法满足「息屏常驻、完全无 UI」时才需要这一套。原理是服务端渲染 758×1024 单色 PNG，Kindle 端定时 `wget` 拉取后用 `eips` 刷帧缓冲。
+
+> 本项目**不提供越狱工具、签名密钥或固件文件**。以下仅适用于你已自行取得 root / `eips` 能力的设备。老固件的 KUAL / MRPI 路线常因开发者证书过期而失败，本项目已改用开机 hook 直接启动脚本，不依赖 KUAL。
+
+把以下文件放到 Kindle USB 盘的**根目录**（`/mnt/us/`）：
+
+| 文件 | 来源 | 作用 |
+|---|---|---|
+| `sidecard_local.sh` | `kindle/sidecard_local.sh` | 主循环：拉状态、拉图片、`eips` 刷屏、上报心跳 |
+| `emergency.sh` | `kindle/emergency.sh` | 越狱开机 hook，后台拉起主循环 |
+| `sidecard.host` | 由 `kindle/sidecard.host.example` 改名 | 一行服务器地址，如 `http://192.168.1.100:9878` |
+| `sidecard.png` | 服务生成的 `frame.png` | 断网时的本地兜底图 |
+
+行为：
+
+- 每轮从 `/kindle/state.txt` 读取 `interval` / `visible` / `run` / `seq`，实现远程改间隔、隐藏、退出；
+- 网络失败时改刷 `$CACHE`（上次成功下载的图），再不行刷本地 `sidecard.png`，不会黑屏；
+- 每约 10 秒向 `/heartbeat` 上报一次，电脑端控制台的「Kindle 状态」卡片会显示在线心跳、刷屏次数、IP、模式；
+- USB 插入时也可往 `/mnt/us/sidecard.ctl` 写 `hide` / `show` / `quit` / `interval=N` 作为兜底控制；
+- 日志在 `/mnt/us/sidecard.log`、`/mnt/us/emergency.log`。
+
+固件 5.3.9 的 busybox **没有 `nohup` / `setsid`**，脚本用普通 `&` 后台启动并屏蔽 HUP/TERM/INT；不要改回 `nohup`。
+
+退出显示：在电脑端控制台点「退出」（写入 `run=0`），或 `echo quit > /mnt/us/sidecard.ctl`。
+
+---
+
+## 4. 隐藏浏览器工具栏 / 状态栏（系统级，谨慎）
+
+网页做不到，只能改 Kindle 系统行为。不同固件可用工具不同，`kindle/fullscreen.sh` 会先探测再执行，并把结果写到 `/mnt/us/fullscreen.log`，插 USB 后可查看。
+
+| 手段 | 说明 | 风险 |
+|---|---|---|
+| `/usr/local/bin/altChrome.sh 1` | 部分 PW 固件自带的「替代工具栏」，平时隐藏、双指呼出 | 低，只影响浏览器 |
+| `lipc-set-prop com.lab126.pillow disableEnablePillow disable` | 隐藏顶部系统状态栏（WiFi / 电量 / 时钟） | **中**：会连带禁用搜索框和 Menu，脚本默认跳过，需在 USB 盘放空文件 `fullscreen.enable` 才执行；删掉该文件并重启即恢复 |
+| `;twoFingerChromeOn` / `;homeKeyChromeOn` / `;normalChrome` | 在 Kindle 搜索框输入的系统命令，切换工具栏呼出方式 | 低，但各固件支持不一致 |
+| `wmctrl` | 窗口层级调整 | 视固件而定 |
+
+建议只启用 `altChrome` 模式；禁用 pillow 前先确认你能通过 USB 改文件，否则可能不方便恢复。
+
+---
+
+## 5. 故障排查
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 中文显示方块 | 图片屏模式缺中文字体 | 挂 `/usr/share/fonts` 或补 `_FONT_CANDIDATES`；微软雅黑 / Noto CJK / DroidSansFallback 均可 |
+| 时间差 8 小时 | 早期方案读了设备本地时间 | 已改为服务器墙钟注入；检查 NAS 的 `date` 与 `TZ=Asia/Shanghai` |
+| 天气参数挤成两列、右边大片空白 | 老 WebKit 百分比 `inline-block` 错排 | 已统一改为 `<table>` + `table-layout:fixed`，不要改回 inline-block |
+| 设置页点一次却执行多次 | 带参数的 URL 被 `meta refresh` 反复提交 | 动作统一走 `/kindle/act/*` 并 302 回跳 |
+| 出现滚动条 / 底部被裁 | 盒模型或字号按高度算 | 使用 `box-sizing:border-box`、`overflow:hidden`，字号以 758 宽为基准、按高度封顶 |
+| 负数温度左侧被切 | 负号贴边 | 天气区左右各留 16px padding |
+| Kindle 连不上 | 服务器 IP 变了 / 不同网段 | 设静态 IP；更新 `sidecard.host`；`curl http://<NAS-IP>:9878/ping` 验证 |
+| 天气不刷新 | `ui_refresh=0` 或网络不通 | 设置页选一个间隔；服务端有 30 秒缓存防抖；断网会复用 `weather_cache.json` |
+| 天气图标空白 | `icons/` 未随代码部署 | 确认目录存在且可访问 `/kindle/icons/100.png` |
+| 数码管 / 科技字体不生效 | 老 WebKit `@font-face` 支持不完整 | 会自动回退到等宽 / 黑体，属预期行为 |
+| 容器起不来，镜像 401 | NAS 加速源问题 | 见 1.2，换已缓存的基础镜像 |
+| 首帧生成慢 / 天气超时 | Open-Meteo 访问慢 | 不影响启动；界面显示 `--°`，下次刷新会恢复 |
+
+---
+
+## 6. 验证排版
+
+改动界面后建议在 758 × 900 视口下检查零溢出：
+
+```python
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    pg = b.new_page(viewport={"width": 758, "height": 900})
+    pg.goto("http://<服务器IP>:9878/kindle/ui", wait_until="networkidle")
+    pg.screenshot(path="ui.png")
+    print(pg.evaluate("document.documentElement.scrollHeight - document.documentElement.clientHeight"))
+    b.close()
+```
+
+输出应为 `0`。另外把城市临时改成较长名称（如「乌鲁木齐」「Guangzhou」）、温度改成两位数负值，确认天气行不会被挤出或换行。

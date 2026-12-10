@@ -1,0 +1,18 @@
+* text=auto
+
+# 设备端 shell 脚本必须是 LF，否则 Kindle 的 /bin/sh 会报 ^M
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf
+.gitignore text eol=lf
+.dockerignore text eol=lf
+
+# Windows 批处理保持 CRLF
+*.bat text eol=crlf
+
+# 二进制资源
+*.png binary
+*.ttf binary
