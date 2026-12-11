@@ -20,10 +20,11 @@ import sys
 import urllib.parse
 import threading
 from datetime import datetime, date
+from email.utils import formatdate
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -80,6 +81,12 @@ CLOCK_STYLES = [("bold", "粗黑"), ("tech", "科技"), ("digital", "数码管")
                 ("serif", "衬线经典"), ("thin", "细体宽距")]
 
 _lock = threading.Lock()
+_wlock = threading.Lock()          # 天气缓存读写锁
+
+# 设备级配置存在浏览器本地:主用 cookie(老 WebKit 上会自动随每个请求发送,
+# 连 iframe 也不用拼参数),另用 /kindle/cfg.js 镜像到 localStorage 做持久备份。
+COOKIE_AGE = 365 * 24 * 3600
+COOKIE_NAMES = ("kp_city", "kp_lat", "kp_lon", "kp_style", "kp_refresh")
 
 
 # ---------- 配置 ----------
@@ -113,24 +120,110 @@ def lan_ip() -> str:
         return "127.0.0.1"
 
 
+# ---------- 每台设备独立的配置 ----------
+# config.json 是"全局默认值"(电脑控制台改它);浏览器 cookie 里的是"这台设备的设置"。
+# 没设置过的设备自动用默认值,设置过的设备互不影响,所以同一个服务可以给
+# 不同城市的多台 Kindle / 多个人同时使用。
+def _device_cfg(request: Request, cfg: dict | None = None) -> dict:
+    """合并全局默认与浏览器 cookie,得到当前这台设备生效的配置。"""
+    cfg = cfg or load_config()
+    d = {
+        "city": cfg.get("city", "北京"),
+        "latitude": cfg.get("latitude", 39.9042),
+        "longitude": cfg.get("longitude", 116.4074),
+        "clock_style": cfg.get("clock_style", "bold"),
+        "ui_refresh": int(cfg.get("ui_refresh", 0) or 0),
+    }
+    c = request.cookies
+    if c.get("kp_city"):
+        d["city"] = urllib.parse.unquote(c["kp_city"])
+    try:
+        if c.get("kp_lat") and c.get("kp_lon"):
+            d["latitude"] = float(c["kp_lat"])
+            d["longitude"] = float(c["kp_lon"])
+    except (ValueError, TypeError):
+        pass                                    # cookie 被篡改时回落到默认值
+    if c.get("kp_style") in [n for n, _ in CLOCK_STYLES]:
+        d["clock_style"] = c["kp_style"]
+    ui = c.get("kp_refresh")
+    if ui is not None and ui.isdigit():
+        d["ui_refresh"] = int(ui)
+    return d
+
+
+def _apply_device_cookies(resp: Response, d: dict) -> Response:
+    """把设备设置写进浏览器 cookie(302 响应里一并下发)。"""
+    vals = {
+        "kp_city": urllib.parse.quote(str(d["city"]), safe=""),
+        "kp_lat": str(d["latitude"]),
+        "kp_lon": str(d["longitude"]),
+        "kp_style": str(d["clock_style"]),
+        "kp_refresh": str(int(d["ui_refresh"])),
+    }
+    # 同时给 Expires 与 Max-Age:老 WebKit 可能只认其中一个
+    expires = formatdate(time.time() + COOKIE_AGE, usegmt=True)
+    for k, v in vals.items():
+        resp.set_cookie(k, v, max_age=COOKIE_AGE, expires=expires, path="/")
+    return resp
+
+
+def _defaults(cfg: dict) -> dict:
+    """config.json 的默认值(用于「恢复默认」和图片屏模式)。"""
+    return {
+        "city": cfg.get("city", "北京"),
+        "latitude": cfg.get("latitude", 39.9042),
+        "longitude": cfg.get("longitude", 116.4074),
+        "clock_style": cfg.get("clock_style", "bold"),
+        "ui_refresh": int(cfg.get("ui_refresh", 0) or 0),
+    }
+
+
+# ---------- 天气缓存:按经纬度分桶 ----------
+# 一台服务给多个城市用,缓存不能只有一个 key,否则 A 设备会把 B 的天气串走。
+def _cache_key(lat: float, lon: float) -> str:
+    return "%.4f,%.4f" % (float(lat), float(lon))
+
+
+def _cache_all() -> dict:
+    try:
+        raw = json.loads(WEATHER_CACHE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "temp" in raw:
+            return {}                            # 旧版单城市缓存,忽略后重新抓取
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def _cache_data(key: str) -> dict:
+    e = _cache_all().get(key)
+    return e.get("data", {}) if isinstance(e, dict) else {}
+
+
+def _cache_put(key: str, wdata: dict) -> None:
+    with _wlock:
+        all_ = _cache_all()
+        all_[key] = {"data": wdata, "fetched_at": time.time()}
+        if len(all_) > 24:                      # 最多留 24 个城市
+            all_ = dict(sorted(all_.items(),
+                               key=lambda kv: kv[1].get("fetched_at", 0),
+                               reverse=True)[:24])
+        WEATHER_CACHE.write_text(json.dumps(all_, ensure_ascii=False), encoding="utf-8")
+
+
 # ---------- 生成面板 ----------
 def build_frame(cfg: dict | None = None, push_usb: bool = True) -> dict:
+    """图片屏模式用的单张 PNG:始终用全局默认城市,不依赖任何设备 cookie。"""
     cfg = cfg or load_config()
     wdata = None
     if cfg.get("auto_refresh_weather", True):
         try:
             wdata = wx.fetch(cfg["latitude"], cfg["longitude"], cfg.get("city", ""))
-            if wdata:
-                wdata["_fetched_at"] = time.time()
         except Exception as e:
             wdata = {"location": cfg.get("city", ""), "temp": None, "code": 0,
                      "tmax": None, "tmin": None, "error": str(e)[:80]}
-    # 天气结果缓存,供交互页直接渲染文字天气(避免每次开页都请求 API)
-    if wdata:
-        try:
-            WEATHER_CACHE.write_text(json.dumps(wdata, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
+    # 抓成功才写分桶缓存,避免网络抖动时用错误数据覆盖掉上次的正常天气
+    if wdata and not wdata.get("error"):
+        _cache_put(_cache_key(cfg["latitude"], cfg["longitude"]), wdata)
 
     img = render_panel(wdata, datetime.now(), cfg.get("note", ""))
     img.save(FRAME_FILE)
@@ -208,6 +301,7 @@ HTML = r"""<!DOCTYPE html>
     <div>
       <div class="card">
         <h2>显示设置</h2>
+        <div class="sub" style="font-size:11px;margin:-2px 0 10px">这里是默认城市；每台 Kindle 可在自己的设置页选不同城市</div>
         <label>城市</label>
         <select id="city" onchange="onCity()"></select>
         <label>刷新间隔</label>
@@ -302,6 +396,7 @@ KINDLE_UI = r"""<!DOCTYPE html>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta name="viewport" content="width=758,initial-scale=1,user-scalable=no">
 <title>Kindle 时钟 · 日历</title>
+<script src="/kindle/cfg.js"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;}
 html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Arial,"Microsoft YaHei",sans-serif;}
@@ -418,6 +513,7 @@ KINDLE_WEATHER = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=758,initial-scale=1">
 __AUTO_META__
 <title>天气</title>
+<script src="/kindle/cfg.js"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;}
 html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Arial,"Microsoft YaHei",sans-serif;}
@@ -525,6 +621,7 @@ SETTINGS_UI = r"""<!DOCTYPE html>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
 <meta name="viewport" content="width=758,initial-scale=1">
 <title>设置</title>
+<script src="/kindle/cfg.js"></script>
 <style>
 *{margin:0;padding:0;}
 body{background:#fff;color:#000;font-family:Arial,"Microsoft YaHei",sans-serif;padding:12px;}
@@ -535,6 +632,7 @@ h2{font-size:20px;margin:13px 0 7px;border-bottom:2px solid #000;padding-bottom:
 .grid a.on{background:#000;color:#fff;border-color:#000;}
 .back{display:inline-block;font-size:20px;padding:11px 20px;margin:13px 0 6px;background:#000;color:#fff;text-decoration:none;}
 .tip{font-size:14px;color:#555;margin-top:7px;line-height:1.5;}
+.tip a{color:#000;text-decoration:underline;}
 .frm{margin:6px 0 2px;}
 .frm .txt{font-size:20px;padding:8px 12px;border:2px solid #888;width:300px;}
 .frm .sub{font-size:20px;padding:8px 18px;border:2px solid #000;background:#000;color:#fff;}
@@ -553,7 +651,7 @@ h2{font-size:20px;margin:13px 0 7px;border-bottom:2px solid #000;padding-bottom:
 </style>
 </head><body>
 <h1>设置</h1>
-<div class="tip">当前 __CURCITY__ · 时间来自服务器</div>
+<div class="tip">当前 __CURCITY__ · 仅本设备生效</div>
 <h2>自定义城市</h2>
 <form class="frm" action="/kindle/act/setcity" method="get" accept-charset="utf-8">
   <input class="txt" type="text" name="q" size="16" value="">
@@ -570,6 +668,7 @@ h2{font-size:20px;margin:13px 0 7px;border-bottom:2px solid #000;padding-bottom:
   <div id="pv" class="cs-__STYLECLS__"><span id="pvt">__PVTIME__</span></div>
 </div>
 <a class="back" href="/kindle/ui">← 返回主界面</a>
+<div class="tip"><a href="/kindle/act/reset">恢复默认城市</a> · 设置保存在本机浏览器</div>
 <script>
 function pv(n,label){
   document.getElementById('pv').className='cs-'+n;
@@ -648,24 +747,18 @@ def _calendar_html(now: datetime) -> str:
     return "".join(rows)
 
 
-def _refresh_weather_if_stale(min_age: int = 30) -> None:
-    """天气模块专用:距上次抓取不足 min_age 秒则复用缓存,避免频繁打 API。"""
-    ts = 0.0
-    try:
-        if WEATHER_CACHE.exists():
-            ts = float(json.loads(WEATHER_CACHE.read_text(encoding="utf-8"))
-                       .get("_fetched_at", 0) or 0)
-    except Exception:
-        ts = 0.0
+def _refresh_weather_if_stale(d: dict, min_age: int = 30) -> None:
+    """按设备自己的经纬度抓天气:距上次抓取不足 min_age 秒则复用分桶缓存。"""
+    key = _cache_key(d["latitude"], d["longitude"])
+    e = _cache_all().get(key)
+    ts = float(e.get("fetched_at", 0)) if isinstance(e, dict) else 0.0
     if ts and (time.time() - ts) < min_age:
         return
-    cfg = load_config()
     try:
-        wdata = wx.fetch(cfg["latitude"], cfg["longitude"], cfg.get("city", ""))
-        wdata["_fetched_at"] = time.time()
-        WEATHER_CACHE.write_text(json.dumps(wdata, ensure_ascii=False), encoding="utf-8")
+        wdata = wx.fetch(d["latitude"], d["longitude"], d["city"])
     except Exception:
-        pass
+        return                                   # 失败时保留旧缓存
+    _cache_put(key, wdata)
 
 
 def _forecast_html(raw: dict) -> str:
@@ -693,20 +786,8 @@ def _forecast_html(raw: dict) -> str:
     return "<tr>" + "".join(tds) + "</tr>"
 
 
-def _weather_text() -> dict:
-    """返回主界面文字渲染所需的全部天气字段。"""
-    w = None
-    try:
-        if WEATHER_CACHE.exists():
-            w = json.loads(WEATHER_CACHE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    if not w:
-        try:
-            cfg = load_config()
-            w = wx.fetch(cfg["latitude"], cfg["longitude"], cfg.get("city", ""))
-        except Exception:
-            pass
+def _weather_text(w: dict | None = None) -> dict:
+    """把该设备对应城市的天气原始数据转成页面文字字段。"""
     if not w:
         w = {}
 
@@ -737,86 +818,132 @@ def _weather_text() -> dict:
 
 
 @app.get("/kindle/act/{a}")
-def kindle_act(a: str, q: str = ""):
-    """动作端点:执行后 302 回跳,避免 URL 带参数被 meta refresh 重复执行。"""
+def kindle_act(a: str, request: Request, q: str = ""):
+    """动作端点:执行后 302 回跳,避免 URL 带参数被 meta refresh 反复提交。
+
+    设备级设置只写当前浏览器的 cookie,不再改 config.json,
+    因此一台设备改城市不会影响其他设备。图片屏模式仍用全局默认城市。
+    """
     cfg = load_config()
+    d = _device_cfg(request, cfg)
+
     if a == "setcity":
         q = (q or "").strip()
-        if q:
-            try:
-                hit = wx.geocode(q)
-            except Exception:
-                hit = None
-            if hit and hit.get("latitude") is not None:
-                cfg["city"] = hit["city"]
-                cfg["latitude"] = hit["latitude"]
-                cfg["longitude"] = hit["longitude"]
-                bump_seq(cfg)
-                save_config(cfg)
-                try:
-                    build_frame(cfg, push_usb=False)
-                except Exception:
-                    pass
-                return RedirectResponse(
-                    "/kindle/settings?msg=" + urllib.parse.quote("已设置为 " + hit["city"]),
-                    status_code=302)
+        if not q:
+            return RedirectResponse("/kindle/settings", status_code=302)
+        try:
+            hit = wx.geocode(q)
+        except Exception:
+            hit = None
+        if not (hit and hit.get("latitude") is not None):
             return RedirectResponse(
                 "/kindle/settings?msg=" + urllib.parse.quote("未找到:" + q),
                 status_code=302)
-        return RedirectResponse("/kindle/settings", status_code=302)
+        d["city"] = hit["city"]
+        d["latitude"] = hit["latitude"]
+        d["longitude"] = hit["longitude"]
+        resp = RedirectResponse(
+            "/kindle/settings?msg=" + urllib.parse.quote("已设置为 " + hit["city"]),
+            status_code=302)
+        return _apply_device_cookies(resp, d)
+
+    if a == "reset":
+        # 写回默认值而不是删 cookie:否则 cfg.js 会用 localStorage 里的旧备份自动恢复
+        resp = RedirectResponse(
+            "/kindle/settings?msg=" + urllib.parse.quote("已恢复默认 " + cfg.get("city", "")),
+            status_code=302)
+        return _apply_device_cookies(resp, _defaults(cfg))
+
     if a == "refresh":
         try:
             build_frame(cfg, push_usb=False)
         except Exception:
             pass
         return RedirectResponse("/kindle/ui", status_code=302)
+
     if a.startswith("city_"):
         name = a[5:]
         if name in wx.CITIES:
-            cfg["city"] = name
-            cfg["latitude"] = wx.CITIES[name][0]
-            cfg["longitude"] = wx.CITIES[name][1]
-            bump_seq(cfg)
-            save_config(cfg)
-            try:
-                build_frame(cfg, push_usb=False)
-            except Exception:
-                pass
+            d["city"] = name
+            d["latitude"] = wx.CITIES[name][0]
+            d["longitude"] = wx.CITIES[name][1]
+            return _apply_device_cookies(
+                RedirectResponse("/kindle/settings", status_code=302), d)
         return RedirectResponse("/kindle/settings", status_code=302)
+
     if a.startswith("style_"):
         name = a[6:]
         if name in [n for n, _ in CLOCK_STYLES]:
-            cfg["clock_style"] = name
-            save_config(cfg)
+            d["clock_style"] = name
+            return _apply_device_cookies(
+                RedirectResponse("/kindle/settings", status_code=302), d)
         return RedirectResponse("/kindle/settings", status_code=302)
+
     if a.startswith("auto_"):
         sec = a[5:]
-        cfg["ui_refresh"] = int(sec) if sec.isdigit() else 0
-        save_config(cfg)
-        return RedirectResponse("/kindle/settings", status_code=302)
+        d["ui_refresh"] = int(sec) if sec.isdigit() else 0
+        return _apply_device_cookies(
+            RedirectResponse("/kindle/settings", status_code=302), d)
+
     return RedirectResponse("/kindle/ui", status_code=302)
 
 
+@app.get("/kindle/cfg.js")
+def kindle_cfg_js(request: Request):
+    """浏览器本地配置同步脚本(ES3,兼容 KPW1)。
+
+    - cookie 在、localStorage 空 -> 把当前配置写一份到 localStorage 备份;
+    - cookie 丢了、localStorage 还在 -> 用备份重建 cookie 并重载一次。
+    这样即使 Kindle 清了 cookie,城市设置也不会丢。
+    """
+    d = _device_cfg(request)
+    custom = "true" if request.cookies.get("kp_lat") else "false"
+    js = """var KP={city:%s,lat:%s,lon:%s,style:%s,refresh:%d,custom:%s};
+(function(){
+ try{
+  if(!window.localStorage)return;
+  var m=document.cookie.match(/(?:^|;\\s*)kp_lat=([^;]*)/), has=!!(m&&m[1]);
+  var ex=new Date();ex.setTime(ex.getTime()+31536000000);
+  var S=';expires='+ex.toGMTString()+';path=/;max-age=31536000';
+  if(!has){
+   var s=localStorage.getItem('kp_cfg');
+   if(s){
+    var p=s.split('|');
+    if(p.length>=3){
+     document.cookie='kp_city='+encodeURIComponent(p[0])+S;
+     document.cookie='kp_lat='+p[1]+S;
+     document.cookie='kp_lon='+p[2]+S;
+     if(p.length>3)document.cookie='kp_style='+p[3]+S;
+     if(p.length>4)document.cookie='kp_refresh='+p[4]+S;
+     location.reload();return;
+    }
+   }
+  }else if(KP.custom){
+   localStorage.setItem('kp_cfg',[KP.city,KP.lat,KP.lon,KP.style,KP.refresh].join('|'));
+  }
+ }catch(e){}
+})();""" % (json.dumps(d["city"], ensure_ascii=False),
+           json.dumps(d["latitude"]), json.dumps(d["longitude"]),
+           json.dumps(d["clock_style"]), int(d["ui_refresh"]), custom)
+    return Response(js, media_type="application/javascript; charset=utf-8",
+                    headers=NOSTORE)
+
+
 @app.get("/kindle/weather", response_class=HTMLResponse)
-def kindle_weather():
-    """天气模块独立页:由主页面 iframe 嵌入,只有此页按间隔自刷新。"""
-    cfg = load_config()
-    auto = int(cfg.get("ui_refresh", 0) or 0)
-    _refresh_weather_if_stale()
-    w = _weather_text()
-    raw = {}
-    try:
-        if WEATHER_CACHE.exists():
-            raw = json.loads(WEATHER_CACHE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
+def kindle_weather(request: Request):
+    """天气模块独立页:按本设备 cookie 里的城市取天气,只有此页按间隔自刷新。"""
+    d = _device_cfg(request)
+    auto = int(d["ui_refresh"] or 0)
+    _refresh_weather_if_stale(d)
+    raw = _cache_data(_cache_key(d["latitude"], d["longitude"]))
+    w = _weather_text(raw)
     icon = _icon_code(raw.get("code", 0), raw.get("is_day", 1))
     auto_meta = ('<meta http-equiv="refresh" content="%d;url=/kindle/weather">' % auto) if auto > 0 else ""
     html = KINDLE_WEATHER
     html = html.replace("__AUTO_META__", auto_meta)
     html = html.replace("__ICON__", icon)
     html = html.replace("__FORECAST__", _forecast_html(raw))
-    html = html.replace("__CITY__", cfg.get("city", ""))
+    html = html.replace("__CITY__", d["city"])
     for key, val in [
         ("WDESC", w["desc"]), ("WTEMP", w["temp"]),
         ("WRANGE", w["range"]), ("WHUM", w["humidity"]),
@@ -827,9 +954,10 @@ def kindle_weather():
 
 
 @app.get("/kindle/ui", response_class=HTMLResponse)
-def kindle_ui():
+def kindle_ui(request: Request):
     cfg = load_config()
-    style = cfg.get("clock_style", "bold")
+    d = _device_cfg(request, cfg)
+    style = d["clock_style"]
     if style not in [n for n, _ in CLOCK_STYLES]:
         style = "bold"
     now = datetime.now()
@@ -844,10 +972,10 @@ def kindle_ui():
 
 
 @app.get("/kindle/settings", response_class=HTMLResponse)
-def kindle_settings(msg: str = ""):
-    cfg = load_config()
-    city = cfg.get("city", "")
-    auto = int(cfg.get("ui_refresh", 0) or 0)
+def kindle_settings(request: Request, msg: str = ""):
+    d = _device_cfg(request)
+    city = d["city"]
+    auto = int(d["ui_refresh"] or 0)
     opts = [(0, "关闭"), (60, "1分"), (300, "5分"), (900, "15分"),
             (1800, "30分"), (3600, "1小时")]
     refresh_html = "".join(
@@ -855,7 +983,7 @@ def kindle_settings(msg: str = ""):
         % ("on" if auto == sec else "", sec, label)
         for sec, label in opts
     )
-    style = cfg.get("clock_style", "bold")
+    style = d["clock_style"]
     styles_html = "".join(
         '<a class="%s" data-s="%s" href="/kindle/act/style_%s" '
         'onclick="return pv(\'%s\',\'%s\')">%s</a>'

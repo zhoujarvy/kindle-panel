@@ -36,6 +36,7 @@ KPW1 自带的「实验性浏览器」是很老的 WebKit：不支持 ES6、Flex
 | 刷新 | 只有天气模块按设定间隔刷新（关闭 / 1 / 5 / 15 / 30 / 60 分钟）；时钟与月历不整页重载 |
 | 时间基准 | 用服务器（NTP 同步）的墙钟时间注入页面，Kindle 本机时间或时区设错也不影响显示 |
 | 无滚动条 | 全部尺寸按 758 px 宽计算并按高度封顶，758 × 900 视口零溢出 |
+| 多设备独立 | 城市、时钟字体、天气刷新间隔存在各自浏览器本地，一个服务可给不同城市的人同时用 |
 | 图片屏模式 | 另附 `eips` 刷 PNG 的兜底方案（可选，需要设备具备 root 能力） |
 
 ## 快速开始
@@ -82,6 +83,25 @@ docker compose up -d --build
 
 **这一步不需要越狱、不需要装任何东西。** 浏览器自带顶部工具栏属于 Kindle 系统 UI，网页无法用代码隐藏；`kindle/fullscreen.sh` 里提供了系统级的探测与隐藏思路（需 root），详见 [部署与设备端文档](docs/deployment.md)。
 
+## 多台设备 / 不同城市
+
+城市不再写在服务器的 `config.json` 里，而是**存在每台设备自己的浏览器本地**，所以一个服务可以同时给不同城市的多台 Kindle（或多个人）使用，互不干扰。
+
+| | 存在哪 | 谁改它 |
+|---|---|---|
+| 全局默认值 | 服务器 `config.json` | 电脑端控制台 / `/api/config` |
+| 每台设备的设置 | 浏览器 **cookie**（`kp_*`，有效期 1 年） | Kindle 上的设置页 |
+| 持久备份 | 浏览器 **localStorage**（`kp_cfg`） | `/kindle/cfg.js` 自动同步 |
+
+- 没设置过的设备自动用服务器默认城市；设置过之后只影响这一台设备。
+- 天气仍由服务端抓取（老浏览器无法直连天气 API），但按请求携带的经纬度取数，**缓存也按经纬度分桶**，A 设备的天气不会串到 B。
+- 除了城市，时钟字体和天气刷新间隔也是设备级的。
+- cookie 被清也没关系：`/kindle/cfg.js` 会从 localStorage 备份自动恢复并重载一次；不支持 localStorage 的老设备只靠 cookie 同样能正常工作。
+- 设置页底部的「恢复默认城市」清除本机设置，回到服务器默认城市。
+- 图片屏模式 `/kindle/frame.png` 是全局单张图，仍使用默认城市；要多城市请用浏览器模式。
+
+> 服务默认无鉴权，只适合局域网。若要给局域网外的人使用，请自行加反向代理 + HTTPS + 认证。
+
 ## 架构
 
 ```
@@ -109,7 +129,7 @@ docker compose up -d --build
 
 ## 配置
 
-`config.json` 首次启动时若不存在会自动创建，也可以在设置页 / `/api/config` 修改。
+`config.json` 是**全局默认值**：首次启动自动创建，可在电脑端控制台 / `/api/config` 修改。每台 Kindle 在设置页里选的城市不会写回这里，而是存在自己的浏览器本地（见上一节）。
 
 | 字段 | 说明 | 默认 |
 |---|---|---|
@@ -148,7 +168,9 @@ docker compose up -d --build
 | GET | `/kindle/act/setcity?q=城市` | 地理编码并应用城市 |
 | GET | `/kindle/act/style_{name}` | 切换时钟字体 |
 | GET | `/kindle/act/auto_{seconds}` | 设置天气刷新间隔 |
-| GET | `/kindle/act/refresh` | 立即重新生成图片屏帧 |
+| GET | `/kindle/act/refresh` | 立即重新生成图片屏帧（用默认城市） |
+| GET | `/kindle/act/reset` | 清除本机设置，恢复服务器默认城市 |
+| GET | `/kindle/cfg.js` | 设备配置同步脚本（cookie ↔ localStorage） |
 | GET | `/api/config` / POST | 读取 / 更新配置 |
 | POST | `/api/generate` | 抓天气 → 渲染 PNG |
 | POST | `/api/control/{hide\|show\|quit\|resume}` | 控制图片屏 |
@@ -164,6 +186,7 @@ docker compose up -d --build
 
 - 服务是**纯局域网 HTTP、无鉴权**，不要直接暴露到公网；需要外网访问请自行加反向代理与认证。
 - 浏览器顶部工具栏是系统 UI，网页无法隐藏，只能靠设备端系统命令。
+- 浏览器模式**无法阻止系统自动休眠**：网页管不到电源，需要搜索框 `~ds` 或 root 的 `preventScreenSaver`（`kindle/awake.sh`），见[部署文档](docs/deployment.md)的「防止自动休眠」一节。
 - Kindle 休眠后 JS 会暂停，但时钟基准来自服务器，唤醒或刷新后会立刻校准。
 - 天气依赖 Open-Meteo 可访问；网络断开时会复用 `weather_cache.json` 里的上次结果。
 - 本项目**不包含任何越狱工具、签名密钥或 Kindle 固件文件**，也不提供越狱教程；图片屏模式仅适用于你已自行取得 root 能力的设备。
@@ -180,7 +203,7 @@ docker compose up -d --build
 ├── Dockerfile / docker-compose.yml / .dockerignore
 ├── icons/                  24 个黑白天气图标 + 设置齿轮
 ├── fonts/                  Orbitron / DSEG7 时钟字体
-├── kindle/                 设备端脚本（图片屏模式、开机钩子、全屏探测）
+├── kindle/                 设备端脚本（图片屏、开机钩子、全屏、防休眠 awake.sh）
 ├── scripts/start_windows.bat
 └── docs/                   截图、部署文档、设计说明
 ```

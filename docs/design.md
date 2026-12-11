@@ -102,6 +102,26 @@
 - 字体切换在链接上挂 `onclick="return pv(...)"`：先改预览区 class / 高亮，再让链接跳转保存，于是「点一下立刻看到效果」且无需返回主界面；
 - 提示文字刻意保持极简，老设备上每多一行说明就多占一行可视高度。
 
+### 6.1 每台设备独立的配置
+
+原来城市写在 `config.json`，一台设备改了，所有设备跟着变。现在分三层：
+
+| 层 | 内容 | 位置 |
+|---|---|---|
+| 全局默认 | 城市 / 经纬度 / 字体 / 刷新间隔 | 服务器 `config.json` |
+| 设备设置 | 同上五项的覆盖值 | 浏览器 cookie：`kp_city` / `kp_lat` / `kp_lon` / `kp_style` / `kp_refresh` |
+| 持久备份 | 五项拼成 `城市\|lat\|lon\|style\|refresh` | localStorage `kp_cfg` |
+
+**为什么主用 cookie 而不是纯 localStorage**：天气必须由服务端抓（老浏览器不能跨域直连 Open-Meteo），而 cookie 会随每个请求自动发送 —— 包括主界面里的天气 `iframe` —— 服务端 `Request.cookies` 直接就能读到经纬度，不需要任何 JS 去拼 `iframe.src`。localStorage 的数据要传到服务端就得靠 JS 改 URL，在 KPW1 上更脆弱。cookie 同时写了 `Expires` 与 `Max-Age`，兼容只认其中一种的老 WebKit。
+
+`_device_cfg(request)` 把 cookie 覆盖到默认值上：cookie 缺失或非法（非数字经纬度、未知字体名）一律回落默认，不会被脏数据打挂。`/kindle/cfg.js` 是一段 ES3 脚本做双向同步：cookie 在就写 localStorage 备份；cookie 丢了就从备份重建并 `location.reload()` 一次（cookie 恢复后不再触发，不会循环）。整段包在 `try/catch` 里，不支持 localStorage 的设备静默跳过。
+
+**天气缓存按经纬度分桶**：`weather_cache.json` 从单个 dict 改成 `{"39.9042,116.4074": {"data": {...}, "fetched_at": ts}}`，最多留 24 个城市。`build_frame()`（图片屏）也改为写同一个分桶缓存，否则它会用旧格式把整个缓存覆盖掉；抓取失败时不写缓存，保留上一次的正常天气。
+
+**「恢复默认」的坑**：不能简单删 cookie —— `cfg.js` 看到 cookie 没了会立刻用 localStorage 里的旧备份恢复回来。所以 `/kindle/act/reset` 是把 cookie 写成「默认值」，`cfg.js` 随后用默认值覆盖 localStorage 备份，两边一起回到默认。
+
+设置页所有动作（城市 / 字体 / 刷新间隔 / 恢复默认）都只设置当前浏览器的 cookie 并 302 回跳，不再调用 `save_config()` 或 `bump_seq()` —— 后者是给图片屏设备同步用的，不该被浏览器操作触发。
+
 ## 7. 老 WebKit 约束清单
 
 | 不要 | 改用 |
@@ -114,6 +134,8 @@
 | `vh` / `calc()` / `rem` 布局 | JS 计算像素后写 `style` |
 | 外部 CDN / HTTPS 证书 | 图标、字体全部本地化 |
 | 把设备本地时间当真 | 服务器时间注入 + `getUTC*` |
+| 把 localStorage 当唯一存储 | cookie 为主（自动随请求发送），localStorage 只做备份 |
+| 用 JS 阻止系统休眠 | 做不到，需设备侧 `~ds` / `preventScreenSaver` |
 
 ## 8. 踩坑记录
 
@@ -128,6 +150,9 @@
 | 时间差 8 小时 | 服务器墙钟注入 + `getUTC*`，与设备时区解耦 |
 | 放大字号被意外缩回 | 误用块级 div 的 `scrollWidth`，改子元素宽度累加 |
 | 天气文字与温度挤在一起 | 城市 / 描述拆成两行文字块，宽度只取决于最长一行 |
+| 一台设备改城市，所有设备都变 | 配置移到 cookie，`config.json` 降级为默认值；天气缓存按经纬度分桶 |
+| 删了 cookie 城市又「复活」 | `cfg.js` 从 localStorage 恢复；`reset` 改成写默认值而不是删 cookie |
+| 图片屏生成一次后天气缓存全丢 | `build_frame` 仍按旧格式覆盖缓存，改为走 `_cache_put` 分桶写入 |
 
 ## 9. 改完怎么验
 

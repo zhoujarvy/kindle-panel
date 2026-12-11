@@ -74,6 +74,9 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
    - 输入任意中英文城市名 →「查找并应用」（自动地理编码）
    - 选择天气刷新间隔（关闭 / 1 / 5 / 15 / 30 / 60 分钟）
    - 点击时钟字体，页面内的预览区立即显示效果并应用，不用返回主界面
+   - 「恢复默认城市」清除本机设置，回到服务器默认城市
+
+**多台设备**：城市设置存在各自浏览器本地（cookie + localStorage），不是写在服务器上。所以同一个地址可以同时给多台 Kindle、不同城市的人打开，各改各的互不影响；没设置过的设备用服务器默认城市。服务端天气缓存按经纬度分桶，也不会串数据。图片屏模式是全局单张图，多城市请用浏览器模式，详见 README「多台设备 / 不同城市」。
 
 **时间不准怎么办**：不需要在 Kindle 上改时区。页面显示的时间基准由服务器在每次加载时注入，Kindle 本机时间或时区设置不参与换算。如果显示的时间不对，请检查**服务器**的时区和 NTP 同步状态（容器内 `TZ=Asia/Shanghai`，宿主机 `date` 应为北京时间）。
 
@@ -125,6 +128,35 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
 
 建议只启用 `altChrome` 模式；禁用 pillow 前先确认你能通过 USB 改文件，否则可能不方便恢复。
 
+### 4.1 防止自动休眠（常驻显示）
+
+Kindle 闲置约 10 分钟会进屏保、随后深度休眠，时钟和天气就停在被唤醒前的画面。**网页完全无法阻止这件事** —— KPW1 的 WebKit 没有 Wake Lock 之类的 API，JS 也管不到系统电源，只能从设备侧处理：
+
+| 方案 | 需要越狱 | 做法 | 恢复 | 稳定性 |
+|---|---|---|---|---|
+| **搜索框 `~ds`（先试这个）** | 否 | 主页搜索框输入 `~ds` 回车（Disable Screensaver），临时禁用锁屏休眠 | 长按电源键**重启**；再输一次 `~ds` 不会恢复 | 中，不同固件支持不一致，KPW1 / 5.3.9 可试 |
+| **`preventScreenSaver`（长期推荐）** | 是（需 root） | `lipc-set-prop com.lab126.powerd preventScreenSaver 1` | 设回 `0` 或重启设备 | 高，但重启后失效，需要开机自动补设 |
+| 图片屏模式 | 是 | `kindle/sidecard_local.sh` 启动时已设置该属性 | 控制台点「退出」/ `run=0` | 高 |
+
+`~ds` 是不改动设备的最快验证方式：开启后连按电源键也不会锁屏。如果无效（部分固件取消了这条命令），走 root 方案。
+
+root 方案可用仓库里的 `kindle/awake.sh`：
+
+```bash
+# 1. 把 awake.sh 放到 Kindle 盘根目录 /mnt/us/
+# 2. 放一个空的标记文件
+touch /mnt/us/awake.enable
+# 3. 在 emergency.sh 里取消注释 awake.sh 那行启动命令,重启 Kindle
+```
+
+脚本每 60 秒补设一次属性（`preventScreenSaver` 是运行时值，状态切换或重启会被清零），日志在 `/mnt/us/awake.log`。删掉 `awake.enable` 就会把属性设回 `0` 并自动退出。查看当前电源状态：
+
+```bash
+lipc-get-prop com.lab126.powerd status
+```
+
+> **耗电提醒**：墨水屏显示静态画面几乎不耗电，但「不进 suspend」会让 CPU 和 WiFi 一直醒着，耗电明显增加。长期挂墙建议插着电源，或接受定时休眠、需要时手动唤醒。该属性的另一个副作用是 WiFi 会一直保持连接。
+
 ---
 
 ## 5. 故障排查
@@ -140,6 +172,8 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
 | Kindle 连不上 | 服务器 IP 变了 / 不同网段 | 设静态 IP；更新 `sidecard.host`；`curl http://<NAS-IP>:9878/ping` 验证 |
 | 天气不刷新 | `ui_refresh=0` 或网络不通 | 设置页选一个间隔；服务端有 30 秒缓存防抖；断网会复用 `weather_cache.json` |
 | 天气图标空白 | `icons/` 未随代码部署 | 确认目录存在且可访问 `/kindle/icons/100.png` |
+| 城市设置丢了 / 想清掉 | cookie 与 localStorage 两份 | 清 cookie 后 `cfg.js` 会自动从 localStorage 恢复；要彻底清掉用设置页「恢复默认城市」 |
+| 一台设备改城市，别的设备跟着变 | 旧版把城市写进 `config.json` | 升级到设备级配置版本；`config.json` 现在只是默认值 |
 | 数码管 / 科技字体不生效 | 老 WebKit `@font-face` 支持不完整 | 会自动回退到等宽 / 黑体，属预期行为 |
 | 容器起不来，镜像 401 | NAS 加速源问题 | 见 1.2，换已缓存的基础镜像 |
 | 首帧生成慢 / 天气超时 | Open-Meteo 访问慢 | 不影响启动；界面显示 `--°`，下次刷新会恢复 |

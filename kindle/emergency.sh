@@ -13,4 +13,9 @@ if [ -f /mnt/us/sidecard_local.sh ]; then
 else
     echo "$(date) sidecard_local.sh NOT FOUND" >> "$LOG"
 fi
+
+# 可选:保持屏幕常亮(需要 /mnt/us/awake.enable),见 docs/deployment.md
+# 浏览器模式想长期挂着不休眠时,把下面这行的注释去掉:
+# /bin/sh /mnt/us/awake.sh >> "$LOG" 2>&1 &
+
 exit 0
