@@ -563,7 +563,7 @@ function tick(){
   document.getElementById('cweek').innerHTML=WD[d.getUTCDay()]+(LUNAR?' · '+LUNAR:'');
   fit();
 }
-var CW=758, CH=900, ds=50, ws=28, cs=300;
+var CW=758, CH=900, ds=62, ws=34, cs=300, GAP=34, LIFT=26;
 /* 宽度守卫:自定义字体(@font-face)是异步加载的,首次测量用的是回退字体;
    字体到位或数字变化后可能变宽,每秒复核一次并收缩,绝不溢出屏幕。 */
 function fit(){
@@ -573,7 +573,9 @@ function fit(){
     cs=Math.max(40,Math.floor(cs*maxW/t.offsetWidth*0.99));
     big.style.fontSize=cs+'px';
   }
-  var top=Math.max(0,Math.round((CH-(ds*1.25+ws*1.5+cs*1.05))/2))+'px';
+  /* 日期区整体略微抬高,并把它与时间之间的间距计入居中基准 */
+  var used=ds*1.25+ws*1.5+GAP+cs*1.05;
+  var top=Math.max(8,Math.round((CH-used)/2)-LIFT)+'px';
   var inner=document.getElementById('inner');
   if(inner.style.top!=top)inner.style.top=top;
 }
@@ -587,11 +589,14 @@ function layout(){
   st.style.top=Math.round((vh-CH)/2)+'px';
   if(ROT){st.style.webkitTransform='rotate('+ANG+'deg)';st.style.transform='rotate('+ANG+'deg)';}
   var k=CW/758;
-  ds=Math.round(50*k); ws=Math.round(28*k);
+  ds=Math.round(62*k); ws=Math.round(34*k);
+  GAP=Math.round(34*k); LIFT=Math.round(26*k);
   document.getElementById('cdate').style.fontSize=ds+'px';
   document.getElementById('cweek').style.fontSize=ws+'px';
+  /* 日期与时间之间留出明显间距,老 WebKit 用 margin-top 最稳 */
+  document.getElementById('big').style.marginTop=GAP+'px';
   cs=Math.round(300*k);
-  var maxH=CH-ds*1.25-ws*1.5-60;
+  var maxH=CH-ds*1.25-ws*1.5-GAP-30;
   if(cs*1.05>maxH)cs=Math.max(60,Math.floor(maxH/1.05));
   document.getElementById('big').style.fontSize=cs+'px';
   fit();

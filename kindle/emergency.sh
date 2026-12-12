@@ -14,8 +14,8 @@ else
     echo "$(date) sidecard_local.sh NOT FOUND" >> "$LOG"
 fi
 
-# 隐藏浏览器工具栏:altChrome 模式 1(双指呼出,平时隐藏)
-# 只有存在 /mnt/us/fullscreen.enable 时才额外禁用系统状态栏,默认跳过
+# 隐藏系统状态栏 / 浏览器工具栏(走 LIPC 原生属性,5.3.9 无 altChrome.sh)
+# 只有存在 /mnt/us/fullscreen.enable 时才生效,删掉标记脚本会自动恢复
 if [ -f /mnt/us/fullscreen.sh ]; then
     /bin/sh /mnt/us/fullscreen.sh >> "$LOG" 2>&1 &
     echo "$(date) launched fullscreen.sh pid=$!" >> "$LOG"

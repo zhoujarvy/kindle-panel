@@ -76,7 +76,7 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
    - 点击时钟字体，页面内的预览区立即显示效果并应用，不用返回主界面
    - 「恢复默认城市」清除本机设置，回到服务器默认城市
 
-**大时钟页**：点主界面的时间区域（单击即可，也支持双击）进入 `/kindle/clock`，页面只保留日期、星期/农历与超大时间，没有秒、没有提示文字；点时间区域返回主界面。字号按可视宽度自动放大到不溢出的极限（粗黑约 286 px），沿用设置页选的时钟字体。右上角 44 px 的旋转图标在竖版 → 顺时针 90° → 逆时针 90° 之间循环：旋转后把屏幕长边 900 px 当作内容宽度，时间可再放大到约 342 px，按握持方向选一个即可。旋转依赖 `-webkit-transform`，老 WebKit 不支持时会自动退回竖版；浏览器返回键任何时候都能回到主界面。
+**大时钟页**：点主界面的时间区域（单击即可，也支持双击）进入 `/kindle/clock`，页面只保留日期、星期/农历与超大时间，没有秒、没有提示文字；日期放大（62px）、整体抬高约 55px，与时间之间留 34px 间距，时间字号不受影响；点时间区域返回主界面。字号按可视宽度自动放大到不溢出的极限（粗黑约 286 px），沿用设置页选的时钟字体。右上角 44 px 的旋转图标在竖版 → 顺时针 90° → 逆时针 90° 之间循环：旋转后把屏幕长边 900 px 当作内容宽度，时间可再放大到约 342 px，按握持方向选一个即可。旋转依赖 `-webkit-transform`，老 WebKit 不支持时会自动退回竖版；浏览器返回键任何时候都能回到主界面。
 
 时间区域和旋转按钮都用普通 `div` + `onclick` 跳转，**不是 `<a>` 链接** —— KPW1 浏览器会给链接画下划线，CSS 压不掉，那样时间字符底下会多一条线。
 
@@ -121,16 +121,22 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
 
 ## 4. 隐藏浏览器工具栏 / 状态栏（系统级，谨慎）
 
-网页做不到，只能改 Kindle 系统行为。不同固件可用工具不同，`kindle/fullscreen.sh` 会先探测再执行，并把结果写到 `/mnt/us/fullscreen.log`，插 USB 后可查看。把它放在 USB 盘根目录后，开机 hook `emergency.sh` 会自动后台运行它；该脚本默认只启用 `altChrome` 模式 1（工具栏平时隐藏、双指呼出），只有额外放置 `fullscreen.enable` 才会去禁用系统状态栏。
+网页做不到，只能改 Kindle 系统行为。**KPW1 / 5.3.9 上实测 `/usr/local/bin/altChrome.sh` 不存在**，早期版本脚本用的是较新固件的「替代工具栏」方案，所以完全没生效；但 `/usr/bin/lipc-set-prop` 是可用的（防休眠已验证），因此改为走 LIPC 原生属性。
 
-| 手段 | 说明 | 风险 |
+`kindle/fullscreen.sh` 由开机 hook `emergency.sh` 后台拉起，做三件事：
+
+1. 探测这台机器的工具与 LIPC 属性，把 `lipc-probe -a` 的**完整输出**写到 `/mnt/us/lipc-probe.log`，chrome 相关行和探测结论写到 `/mnt/us/fullscreen.log`；插 USB 就能读，用来确认 `com.lab126.chromebar` / `configureChrome` 等属性是否存在。
+2. 若存在 `/mnt/us/fullscreen.enable`，每 60 秒补设 `lipc-set-prop com.lab126.pillow disableEnablePillow disable`（隐藏顶部状态栏）；若探测到 `wmctrl`，再把 `titleBar` 窗口高度压到 1 px 隐藏浏览器工具栏。
+3. 删掉 `fullscreen.enable` 后，脚本会在下一个周期内执行 `disableEnablePillow enable`、恢复窗口高度并自动退出，**不用重启**。
+
+| 手段 | 5.3.9 实测 | 说明 / 风险 |
 |---|---|---|
-| `/usr/local/bin/altChrome.sh 1` | 部分 PW 固件自带的「替代工具栏」，平时隐藏、双指呼出 | 低，只影响浏览器 |
-| `lipc-set-prop com.lab126.pillow disableEnablePillow disable` | 隐藏顶部系统状态栏（WiFi / 电量 / 时钟） | **中**：会连带禁用搜索框和 Menu，脚本默认跳过，需在 USB 盘放空文件 `fullscreen.enable` 才执行；删掉该文件并重启即恢复 |
-| `;twoFingerChromeOn` / `;homeKeyChromeOn` / `;normalChrome` | 在 Kindle 搜索框输入的系统命令，切换工具栏呼出方式 | 低，但各固件支持不一致 |
-| `wmctrl` | 窗口层级调整 | 视固件而定 |
+| `com.lab126.pillow disableEnablePillow disable` | 属性可用 | 隐藏顶部系统状态栏（WiFi / 电量 / 时钟）；**会连带禁用搜索框和 Menu**，所以由标记文件控制 |
+| `wmctrl -r L:C_N:titleBar_ID:system -e '0,0,0,758,1'` | 二进制未找到 | 旧固件上把标题栏压到 1 px；脚本探测到才执行，恢复用高度 30 |
+| `/usr/local/bin/altChrome.sh 1` | **不存在** | 较新 PW 固件才有的替代工具栏，5.3.9 不可用，已移除依赖 |
+| `;twoFingerChromeOn` / `;normalChrome` | 未验证 | 搜索框系统命令，各固件支持不一致，仅作参考 |
 
-建议只启用 `altChrome` 模式；禁用 pillow 前先确认你能通过 USB 改文件，否则可能不方便恢复。
+启用步骤：把 `kindle/fullscreen.sh` 放到 USB 盘根目录，再放一个空的 `fullscreen.enable`，重启 Kindle。默认不启用——禁用 pillow 后搜索框和 Menu 会失效，务必先确认随时能插 USB 删掉这个标记文件；真要立刻恢复，长按电源键重启，同时删掉标记。若重启后工具栏仍在，插 USB 把 `fullscreen.log` 与 `lipc-probe.log` 发回来，按实际属性补一条 `configureChrome` / 窗口规则即可，不必再猜命令。
 
 ### 4.1 防止自动休眠（常驻显示）
 
@@ -181,6 +187,8 @@ lipc-get-prop com.lab126.powerd status
 | 数码管 / 科技字体不生效 | 老 WebKit `@font-face` 支持不完整 | 会自动回退到等宽 / 黑体，属预期行为 |
 | 大时钟旋转后方向不对 / 点旋转图标无变化 | 旋转方向或 `-webkit-transform` 支持问题 | 再点旋转图标换另一个 90° 方向；检测不到 transform 时会自动退回竖版 |
 | 大时钟首屏瞬间字被挤宽 | `@font-face` 异步加载，首次测量用的是回退字体 | 每秒宽度守卫 + 前两秒补量会自动收缩，无需干预 |
+| 隐藏工具栏没生效 | 5.3.9 无 `altChrome.sh`；或没放 `fullscreen.enable` | 确认 USB 盘根目录有 `fullscreen.enable` 并重启；插 USB 读 `fullscreen.log` / `lipc-probe.log` 看实际可用属性 |
+| 全屏后找不到搜索框 / Menu | `disableEnablePillow disable` 的已知副作用 | 删掉 `fullscreen.enable`，脚本 60 秒内自动恢复；或删标记后长按电源键重启 |
 | 容器起不来，镜像 401 | NAS 加速源问题 | 见 1.2，换已缓存的基础镜像 |
 | 首帧生成慢 / 天气超时 | Open-Meteo 访问慢 | 不影响启动；界面显示 `--°`，下次刷新会恢复 |
 
