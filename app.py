@@ -407,7 +407,7 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Ari
 #top{height:52%;text-align:center;overflow:hidden;}
 #bot{height:48%;overflow:hidden;padding:0 16px;border-top:1px solid #ccc;}
 #cdate{color:#333;font-weight:bold;line-height:1.2;}
-#clock{color:#000;line-height:1.05;}
+#clock{display:block;color:#000;line-height:1.05;text-decoration:none;}
 .cs-bold{font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:bold;letter-spacing:1px;}
 .cs-tech{font-family:'KOrbitron',Arial,sans-serif;font-weight:bold;letter-spacing:2px;}
 .cs-digital{font-family:'KDseg','Courier New',monospace;font-weight:bold;letter-spacing:3px;}
@@ -429,7 +429,7 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Ari
 <div id="wrap">
   <div id="top">
     <div id="cdate"><span id="gd">----</span> · <span id="lunar">__LUNAR__</span></div>
-    <div id="clock" class="cs-__CLOCKSTYLE__"><span id="clktxt">--:--:--</span></div>
+    <a id="clock" class="cs-__CLOCKSTYLE__" href="/kindle/clock" ondblclick="location.href='/kindle/clock'"><span id="clktxt">--:--:--</span></a>
     <iframe id="wf" src="/kindle/weather" frameborder="0" scrolling="no"></iframe>
   </div>
   <div id="bot">
@@ -504,6 +504,106 @@ tick();
 layout();
 setInterval(tick,1000);
 window.onresize=layout;
+</script>
+</body></html>"""
+
+# 大时钟页:只有日期 + 时间,横向铺满,字号按实际文字宽度自适应
+# rot=1/-1 时把 900x758 的舞台旋转 90 度,利用屏幕长边再放大一档
+KINDLE_CLOCK = r"""<!DOCTYPE html>
+<html><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=758,initial-scale=1,user-scalable=no">
+<title>大时钟</title>
+<script src="/kindle/cfg.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Arial,"Microsoft YaHei",sans-serif;}
+@font-face{font-family:'KOrbitron';src:url('/kindle/fonts/Orbitron-Bold.ttf') format('truetype');}
+@font-face{font-family:'KDseg';src:url('/kindle/fonts/DSEG7Classic-Bold.ttf') format('truetype');}
+#stage{position:absolute;left:0;top:0;overflow:hidden;background:#fff;text-align:center;}
+#inner{position:absolute;left:0;width:100%;}
+#cdate{color:#222;font-weight:bold;line-height:1.2;white-space:nowrap;}
+#cweek{color:#555;line-height:1.4;white-space:nowrap;}
+#big{display:block;position:relative;text-decoration:none;color:#000;line-height:1.02;white-space:nowrap;}
+.cs-bold{font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:bold;letter-spacing:1px;}
+.cs-tech{font-family:'KOrbitron',Arial,sans-serif;font-weight:bold;letter-spacing:2px;}
+.cs-digital{font-family:'KDseg','Courier New',monospace;font-weight:bold;letter-spacing:3px;}
+.cs-serif{font-family:Georgia,"Times New Roman",serif;font-weight:bold;letter-spacing:2px;}
+.cs-thin{font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:normal;letter-spacing:8px;}
+#hint{position:absolute;left:0;bottom:12px;width:100%;color:#ccc;font-size:14px;}
+#sec{position:absolute;right:14px;bottom:9px;color:#888;}
+#rot{position:absolute;right:10px;top:8px;color:#ccc;font-size:14px;text-decoration:none;padding:8px;}
+</style>
+</head><body>
+<div id="stage">
+  <div id="inner">
+    <div id="cdate">----</div>
+    <div id="cweek">__LUNAR__</div>
+    <a id="big" class="cs-__CLOCKSTYLE__" href="/kindle/ui" ondblclick="location.href='/kindle/ui'"><span id="bigtxt">--:--</span></a>
+  </div>
+  <div id="hint">点时间返回主界面</div>
+  <span id="sec">:--</span>
+  <a id="rot" href="__ROTNEXT__">旋转</a>
+</div>
+<script>
+function pad(n){return (n<10?'0':'')+n;}
+var WD=['星期日','星期一','星期二','星期三','星期四','星期五','星期六'];
+var LUNAR='__LUNAR__';
+var ROT=__ROT__, ANG=__ANG__;
+/* 老 WebKit 没有 transform 能力时退回竖版,避免旋转失败导致溢出 */
+if(ROT && typeof WebKitCSSMatrix=='undefined'){location.replace('/kindle/clock');}
+/* 时间基准来自服务器,全部用 getUTC* 读取,与 Kindle 本机时间/时区无关 */
+var BASE=__SRVEPOCH__, T0=(new Date()).getTime();
+var initDay=new Date(BASE).getUTCDate();
+function tick(){
+  var d=new Date(BASE+((new Date()).getTime()-T0));
+  var dy=d.getUTCDate();
+  if(dy!=initDay){location.reload();return;}
+  document.getElementById('bigtxt').innerHTML=pad(d.getUTCHours())+':'+pad(d.getUTCMinutes());
+  document.getElementById('sec').innerHTML=':'+pad(d.getUTCSeconds());
+  document.getElementById('cdate').innerHTML=d.getUTCFullYear()+'年'+(d.getUTCMonth()+1)+'月'+dy+'日';
+  document.getElementById('cweek').innerHTML=WD[d.getUTCDay()]+(LUNAR?' · '+LUNAR:'');
+  fit();
+}
+var CW=758, CH=900, ds=50, ws=28, cs=300;
+/* 宽度守卫:自定义字体(@font-face)是异步加载的,首次测量用的是回退字体;
+   字体到位或数字变化后可能变宽,每秒复核一次并收缩,绝不溢出屏幕。 */
+function fit(){
+  var big=document.getElementById('big'), t=document.getElementById('bigtxt');
+  var maxW=CW-28;
+  for(var i=0;i<4 && t.offsetWidth>maxW;i++){
+    cs=Math.max(40,Math.floor(cs*maxW/t.offsetWidth*0.99));
+    big.style.fontSize=cs+'px';
+  }
+  var ss=Math.max(20,Math.round(cs*0.14))+'px';
+  var se=document.getElementById('sec');
+  if(se.style.fontSize!=ss)se.style.fontSize=ss;
+  var top=Math.max(0,Math.round((CH-(ds*1.25+ws*1.5+cs*1.05))/2))+'px';
+  var inner=document.getElementById('inner');
+  if(inner.style.top!=top)inner.style.top=top;
+}
+function layout(){
+  var vw=window.innerWidth||758, vh=window.innerHeight||900;
+  /* 旋转后屏幕长边变成内容宽度,能再放大一档 */
+  CW=ROT?vh:vw; CH=ROT?vw:vh;
+  var st=document.getElementById('stage');
+  st.style.width=CW+'px'; st.style.height=CH+'px';
+  st.style.left=Math.round((vw-CW)/2)+'px';
+  st.style.top=Math.round((vh-CH)/2)+'px';
+  if(ROT){st.style.webkitTransform='rotate('+ANG+'deg)';st.style.transform='rotate('+ANG+'deg)';}
+  var k=CW/758;
+  ds=Math.round(50*k); ws=Math.round(28*k);
+  document.getElementById('cdate').style.fontSize=ds+'px';
+  document.getElementById('cweek').style.fontSize=ws+'px';
+  cs=Math.round(300*k);
+  var maxH=CH-ds*1.25-ws*1.5-60;
+  if(cs*1.05>maxH)cs=Math.max(60,Math.floor(maxH/1.05));
+  document.getElementById('big').style.fontSize=cs+'px';
+  fit();
+}
+layout();tick();setInterval(tick,1000);window.onresize=layout;window.onload=layout;
+/* @font-face 到位时间不确定,前两秒补量两次,之后由 tick 内的 fit 守卫兜底 */
+setTimeout(layout,400);setTimeout(layout,1500);
 </script>
 </body></html>"""
 
@@ -950,6 +1050,33 @@ def kindle_weather(request: Request):
         ("WWIND", w["wind"]), ("WPOP", w["pop"]),
     ]:
         html = html.replace("__%s__" % key, val)
+    return HTMLResponse(html, headers=NOSTORE)
+
+
+@app.get("/kindle/clock", response_class=HTMLResponse)
+def kindle_clock(request: Request, rot: int = 0):
+    """大时钟页:只显示日期与时间,横向铺满并尽可能放大。
+
+    rot=0 竖版横向铺满 / rot=1 顺时针 90 度 / rot=-1 逆时针 90 度,
+    旋转模式把屏幕长边(900)当作内容宽度,字号再放大一档。
+    """
+    d = _device_cfg(request)
+    style = d["clock_style"]
+    if style not in [n for n, _ in CLOCK_STYLES]:
+        style = "bold"
+    if rot not in (-1, 0, 1):
+        rot = 0
+    ang = 90 if rot == 1 else (-90 if rot == -1 else 0)
+    nxt = 1 if rot == 0 else (-1 if rot == 1 else 0)
+    now = datetime.now()
+    html = KINDLE_CLOCK
+    html = html.replace("__CLOCKSTYLE__", style)
+    html = html.replace("__LUNAR__", _lunar_text(now))
+    html = html.replace("__SRVEPOCH__", str(_server_wall_ms(now)))
+    html = html.replace("__ROT__", "1" if rot else "0")
+    html = html.replace("__ANG__", str(ang))
+    html = html.replace("__ROTNEXT__",
+                        "/kindle/clock?rot=%d" % nxt if nxt else "/kindle/clock")
     return HTMLResponse(html, headers=NOSTORE)
 
 
