@@ -121,22 +121,32 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
 
 ## 4. 隐藏浏览器工具栏 / 状态栏（系统级，谨慎）
 
-网页做不到，只能改 Kindle 系统行为。**KPW1 / 5.3.9 上实测 `/usr/local/bin/altChrome.sh` 不存在**，早期版本脚本用的是较新固件的「替代工具栏」方案，所以完全没生效；但 `/usr/bin/lipc-set-prop` 是可用的（防休眠已验证），因此改为走 LIPC 原生属性。
+网页做不到，只能改 Kindle 系统行为。不同固件可用工具不同，`kindle/fullscreen.sh` 会先探测再执行，并把结果写到 `/mnt/us/fullscreen.log`，插 USB 后可查看。把它放在 USB 盘根目录后，开机 hook `emergency.sh` 会自动后台运行它；该脚本默认只启用 `altChrome` 模式 1（工具栏平时隐藏、双指呼出），只有额外放置 `fullscreen.enable` 才会去禁用系统状态栏。
 
-`kindle/fullscreen.sh` 由开机 hook `emergency.sh` 后台拉起，做三件事：
-
-1. 探测这台机器的工具与 LIPC 属性，把 `lipc-probe -a` 的**完整输出**写到 `/mnt/us/lipc-probe.log`，chrome 相关行和探测结论写到 `/mnt/us/fullscreen.log`；插 USB 就能读，用来确认 `com.lab126.chromebar` / `configureChrome` 等属性是否存在。
-2. 若存在 `/mnt/us/fullscreen.enable`，每 60 秒补设 `lipc-set-prop com.lab126.pillow disableEnablePillow disable`（隐藏顶部状态栏）；若探测到 `wmctrl`，再把 `titleBar` 窗口高度压到 1 px 隐藏浏览器工具栏。
-3. 删掉 `fullscreen.enable` 后，脚本会在下一个周期内执行 `disableEnablePillow enable`、恢复窗口高度并自动退出，**不用重启**。
-
-| 手段 | 5.3.9 实测 | 说明 / 风险 |
+| 手段 | 说明 | 风险 |
 |---|---|---|
-| `com.lab126.pillow disableEnablePillow disable` | 属性可用 | 隐藏顶部系统状态栏（WiFi / 电量 / 时钟）；**会连带禁用搜索框和 Menu**，所以由标记文件控制 |
-| `wmctrl -r L:C_N:titleBar_ID:system -e '0,0,0,758,1'` | 二进制未找到 | 旧固件上把标题栏压到 1 px；脚本探测到才执行，恢复用高度 30 |
-| `/usr/local/bin/altChrome.sh 1` | **不存在** | 较新 PW 固件才有的替代工具栏，5.3.9 不可用，已移除依赖 |
-| `;twoFingerChromeOn` / `;normalChrome` | 未验证 | 搜索框系统命令，各固件支持不一致，仅作参考 |
+| `/usr/local/bin/altChrome.sh 1` | 部分 PW 固件自带的「替代工具栏」，平时隐藏、双指呼出 | 低，只影响浏览器 |
+| `lipc-set-prop com.lab126.pillow disableEnablePillow disable` | 隐藏顶部系统状态栏（WiFi / 电量 / 时钟） | **中**：会连带禁用搜索框和 Menu，脚本默认跳过，需在 USB 盘放空文件 `fullscreen.enable` 才执行；删掉该文件并重启即恢复 |
+| `;twoFingerChromeOn` / `;homeKeyChromeOn` / `;normalChrome` | 在 Kindle 搜索框输入的系统命令，切换工具栏呼出方式 | 低，但各固件支持不一致 |
+| `wmctrl` | 窗口层级调整 | 视固件而定 |
 
-启用步骤：把 `kindle/fullscreen.sh` 放到 USB 盘根目录，再放一个空的 `fullscreen.enable`，重启 Kindle。默认不启用——禁用 pillow 后搜索框和 Menu 会失效，务必先确认随时能插 USB 删掉这个标记文件；真要立刻恢复，长按电源键重启，同时删掉标记。若重启后工具栏仍在，插 USB 把 `fullscreen.log` 与 `lipc-probe.log` 发回来，按实际属性补一条 `configureChrome` / 窗口规则即可，不必再猜命令。
+建议只启用 `altChrome` 模式；禁用 pillow 前先确认你能通过 USB 改文件，否则可能不方便恢复。
+
+> **KPW1 / 5.3.9 实测结论**：`/usr/local/bin/altChrome.sh` 与 `/usr/bin/wmctrl` 都不存在，只有 `/usr/bin/lipc-set-prop` 可用。也就是说上表前两条路在这台设备上都走不通；而 `disableEnablePillow disable` 会禁用搜索框和 Menu，开机即隐藏会导致**无法再打开浏览器、输入网址**，因此本项目默认不启用全屏，保持地址栏可用。
+
+### 4.0 为什么不做「无地址栏」全屏
+
+调研过的候选方案与排除理由（资料多来自较新固件，5.3.9 上未获验证）：
+
+| 候选 | 结论 |
+|---|---|
+| `com.lab126.pillow displayChrome` / `dismissChrome`、`com.lab126.winmgr chromeState` | 文档记载于 5.15.x 的属性表，理论上是「显示/隐藏 chrome」的成对开关，比 `disableEnablePillow` 更适合做可切换全屏；**5.3.9 是否注册这些属性未知**，需 `lipc-probe -a` 才能确认，而该探测要重启设备，属高成本猜测 |
+| `lipc-set-prop com.lab126.appmgrd start app://com.lab126.browser` | 可以直接拉起浏览器，但「带指定 URL 启动」没有公开可靠用法（Launchpad 时代就指出 URI 需在 `appreg.db` 里预先定义）；改系统数据库风险过高 |
+| 搜索框调试命令 `;twoFingerChromeOn` / `;normalChrome` | 各固件支持不一致，且禁用 pillow 后搜索框本身就没了，形成死锁 |
+| `kindle-dash`（Home Assistant 浏览器 kiosk，PW1 5.3.x 测过） | 需要 KUAL + MRPI + SSH + HA + Docker，本项目此前在 5.3.9 上装 KUAL/MRPI 已失败 |
+| Python + Pillow + FBInk 直接画屏（如 `avelouk/kindle-dashboard`） | 彻底绕过浏览器、没有地址栏，但等于放弃网页交互与多设备独立配置；且需装 Python 3.9 / FBInk，与本项目目标冲突 |
+
+结论：没有低风险、可随时退出、又不牺牲交互的方案，**保持浏览器工具栏**。若以后拿到这台设备的 `lipc-probe -a` 输出，可重新评估前两行。
 
 ### 4.1 防止自动休眠（常驻显示）
 
@@ -187,8 +197,6 @@ lipc-get-prop com.lab126.powerd status
 | 数码管 / 科技字体不生效 | 老 WebKit `@font-face` 支持不完整 | 会自动回退到等宽 / 黑体，属预期行为 |
 | 大时钟旋转后方向不对 / 点旋转图标无变化 | 旋转方向或 `-webkit-transform` 支持问题 | 再点旋转图标换另一个 90° 方向；检测不到 transform 时会自动退回竖版 |
 | 大时钟首屏瞬间字被挤宽 | `@font-face` 异步加载，首次测量用的是回退字体 | 每秒宽度守卫 + 前两秒补量会自动收缩，无需干预 |
-| 隐藏工具栏没生效 | 5.3.9 无 `altChrome.sh`；或没放 `fullscreen.enable` | 确认 USB 盘根目录有 `fullscreen.enable` 并重启；插 USB 读 `fullscreen.log` / `lipc-probe.log` 看实际可用属性 |
-| 全屏后找不到搜索框 / Menu | `disableEnablePillow disable` 的已知副作用 | 删掉 `fullscreen.enable`，脚本 60 秒内自动恢复；或删标记后长按电源键重启 |
 | 容器起不来，镜像 401 | NAS 加速源问题 | 见 1.2，换已缓存的基础镜像 |
 | 首帧生成慢 / 天气超时 | Open-Meteo 访问慢 | 不影响启动；界面显示 `--°`，下次刷新会恢复 |
 
