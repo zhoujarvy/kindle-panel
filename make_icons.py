@@ -7,10 +7,12 @@
 数据源仍是 Open-Meteo 的 WMO weather_code,此处只借用图标造型,不需要和风 API key。
 运行: python make_icons.py   -> 生成 icons/<编号>.png
 """
+import math
 import re
 import urllib.request
 from pathlib import Path
 
+from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
 OUT = Path(__file__).resolve().parent / "icons"
@@ -30,6 +32,22 @@ EXTRA_ICONS = {
 }
 
 
+def make_rotate_icon() -> None:
+    """本地绘制大时钟页的旋转按钮图标(不依赖网络),白底 + 黑色顺时针箭头。"""
+    im = Image.new("RGB", (64, 64), "white")
+    d = ImageDraw.Draw(im)
+    black = (0, 0, 0)
+    d.arc((8, 8, 56, 56), 25, 300, fill=black, width=6)
+    a = math.radians(300)
+    x, y = 32 + 24 * math.cos(a), 32 + 24 * math.sin(a)
+    tx, ty = -math.sin(a), math.cos(a)      # 顺时针切线
+    nx, ny = -ty, tx
+    d.polygon([(x + tx * 12, y + ty * 12),
+               (x - tx * 4 + nx * 9, y - ty * 4 + ny * 9),
+               (x - tx * 4 - nx * 9, y - ty * 4 - ny * 9)], fill=black)
+    im.save(OUT / "rotate.png")
+
+
 def fetch_url(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "kindle-panel/1.0"})
     with urllib.request.urlopen(req, timeout=15) as r:
@@ -42,6 +60,7 @@ def fetch_svg(code: int) -> str:
 
 def main():
     OUT.mkdir(exist_ok=True)
+    make_rotate_icon()
     ok, fail = [], []
     with sync_playwright() as p:
         browser = p.chromium.launch()

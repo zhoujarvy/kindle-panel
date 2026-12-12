@@ -407,7 +407,9 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Ari
 #top{height:52%;text-align:center;overflow:hidden;}
 #bot{height:48%;overflow:hidden;padding:0 16px;border-top:1px solid #ccc;}
 #cdate{color:#333;font-weight:bold;line-height:1.2;}
-#clock{display:block;color:#000;line-height:1.05;text-decoration:none;}
+/* 不用 <a>:KPW1 浏览器会给链接画下划线,连 text-decoration:none 也压不掉。
+   改成普通 div + onclick,既能点击跳转又没有下划线。 */
+#clock{display:block;color:#000;line-height:1.05;cursor:pointer;}
 .cs-bold{font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:bold;letter-spacing:1px;}
 .cs-tech{font-family:'KOrbitron',Arial,sans-serif;font-weight:bold;letter-spacing:2px;}
 .cs-digital{font-family:'KDseg','Courier New',monospace;font-weight:bold;letter-spacing:3px;}
@@ -429,7 +431,7 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Ari
 <div id="wrap">
   <div id="top">
     <div id="cdate"><span id="gd">----</span> · <span id="lunar">__LUNAR__</span></div>
-    <a id="clock" class="cs-__CLOCKSTYLE__" href="/kindle/clock" ondblclick="location.href='/kindle/clock'"><span id="clktxt">--:--:--</span></a>
+    <div id="clock" class="cs-__CLOCKSTYLE__" onclick="location.href='/kindle/clock'" ondblclick="location.href='/kindle/clock'"><span id="clktxt">--:--:--</span></div>
     <iframe id="wf" src="/kindle/weather" frameborder="0" scrolling="no"></iframe>
   </div>
   <div id="bot">
@@ -524,26 +526,23 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#000;font-family:Ari
 #inner{position:absolute;left:0;width:100%;}
 #cdate{color:#222;font-weight:bold;line-height:1.2;white-space:nowrap;}
 #cweek{color:#555;line-height:1.4;white-space:nowrap;}
-#big{display:block;position:relative;text-decoration:none;color:#000;line-height:1.02;white-space:nowrap;}
+#big{display:block;position:relative;color:#000;line-height:1.02;white-space:nowrap;cursor:pointer;}
 .cs-bold{font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:bold;letter-spacing:1px;}
 .cs-tech{font-family:'KOrbitron',Arial,sans-serif;font-weight:bold;letter-spacing:2px;}
 .cs-digital{font-family:'KDseg','Courier New',monospace;font-weight:bold;letter-spacing:3px;}
 .cs-serif{font-family:Georgia,"Times New Roman",serif;font-weight:bold;letter-spacing:2px;}
 .cs-thin{font-family:Arial,"Microsoft YaHei",sans-serif;font-weight:normal;letter-spacing:8px;}
-#hint{position:absolute;left:0;bottom:12px;width:100%;color:#ccc;font-size:14px;}
-#sec{position:absolute;right:14px;bottom:9px;color:#888;}
-#rot{position:absolute;right:10px;top:8px;color:#ccc;font-size:14px;text-decoration:none;padding:8px;}
+#rot{position:absolute;right:12px;top:12px;cursor:pointer;padding:6px;}
+#rot img{display:block;width:44px;height:44px;border:0;}
 </style>
 </head><body>
 <div id="stage">
   <div id="inner">
     <div id="cdate">----</div>
     <div id="cweek">__LUNAR__</div>
-    <a id="big" class="cs-__CLOCKSTYLE__" href="/kindle/ui" ondblclick="location.href='/kindle/ui'"><span id="bigtxt">--:--</span></a>
+    <div id="big" class="cs-__CLOCKSTYLE__" onclick="location.href='/kindle/ui'" ondblclick="location.href='/kindle/ui'"><span id="bigtxt">--:--</span></div>
   </div>
-  <div id="hint">点时间返回主界面</div>
-  <span id="sec">:--</span>
-  <a id="rot" href="__ROTNEXT__">旋转</a>
+  <div id="rot" onclick="location.href='__ROTNEXT__'"><img src="/kindle/icons/rotate.png" width="44" height="44" alt="旋转"></div>
 </div>
 <script>
 function pad(n){return (n<10?'0':'')+n;}
@@ -560,7 +559,6 @@ function tick(){
   var dy=d.getUTCDate();
   if(dy!=initDay){location.reload();return;}
   document.getElementById('bigtxt').innerHTML=pad(d.getUTCHours())+':'+pad(d.getUTCMinutes());
-  document.getElementById('sec').innerHTML=':'+pad(d.getUTCSeconds());
   document.getElementById('cdate').innerHTML=d.getUTCFullYear()+'年'+(d.getUTCMonth()+1)+'月'+dy+'日';
   document.getElementById('cweek').innerHTML=WD[d.getUTCDay()]+(LUNAR?' · '+LUNAR:'');
   fit();
@@ -575,9 +573,6 @@ function fit(){
     cs=Math.max(40,Math.floor(cs*maxW/t.offsetWidth*0.99));
     big.style.fontSize=cs+'px';
   }
-  var ss=Math.max(20,Math.round(cs*0.14))+'px';
-  var se=document.getElementById('sec');
-  if(se.style.fontSize!=ss)se.style.fontSize=ss;
   var top=Math.max(0,Math.round((CH-(ds*1.25+ws*1.5+cs*1.05))/2))+'px';
   var inner=document.getElementById('inner');
   if(inner.style.top!=top)inner.style.top=top;

@@ -32,7 +32,7 @@ KPW1 自带的「实验性浏览器」是很老的 WebKit：不支持 ES6、Flex
 | | |
 |---|---|
 | 日期时间 | 公历日期 + 星期 + 农历，大字号时钟走秒，跨天自动更新月历和农历 |
-| 大时钟页 | 点主界面时间区域进入，只显示日期与时间，字号按屏幕宽度放大到约 280 px；可切换 90° 旋转横屏（约 335 px），点时间返回 |
+| 大时钟页 | 点主界面时间区域进入，只显示日期与时间，字号按屏幕宽度放大到约 286 px；右上角旋转图标可切换 90° 横屏（约 342 px），点时间返回 |
 | 时钟字体 | 5 种样式（粗黑 / 科技 / 数码管 / 衬线经典 / 细体宽距），设置页点击即时预览并应用 |
 | 当天天气 | 黑白天气图标 + 大号温度 + 城市 / 天气描述两行文字，右侧 4 项参数由短竖线分隔 |
 | 7 日预报 | 星期 + 黑白图标 + 最高 / 最低气温，一行 7 列 |
@@ -85,7 +85,7 @@ docker compose up -d --build
 2. 打开「实验性浏览器」，输入 `http://<服务器IP>:9878/kindle/ui`；
 3. 存为书签，以后一键打开；
 4. 右上角齿轮进入设置页，可改城市、天气刷新间隔、时钟字体；
-5. **点一下时间区域**进入大时钟页（只显示日期与时间）；再点时间即可返回。大时钟页右上角的「旋转」可在竖版 / 顺时针 90° / 逆时针 90° 之间切换，选一个你看着顺的方向。
+5. **点一下时间区域**进入大时钟页（只显示日期与时间）；再点时间即可返回。右上角的旋转图标可在竖版 / 顺时针 90° / 逆时针 90° 之间切换，选一个你看着顺的方向。
 
 **这一步不需要越狱、不需要装任何东西。** 浏览器自带顶部工具栏属于 Kindle 系统 UI，网页无法用代码隐藏；`kindle/fullscreen.sh` 里提供了系统级的探测与隐藏方案（需 root），已越狱设备把它放进 USB 盘根目录、重启后由开机 hook 自动运行，详见 [部署与设备端文档](docs/deployment.md)。
 
@@ -157,7 +157,7 @@ docker compose up -d --build
 这一节是本项目踩坑最多的地方，改动界面时建议先看 [设计说明](docs/design.md)。
 
 - **不用 Flex / Grid**：KPW1 的 WebKit 对百分比 `inline-block` 会错排成两列，天气区和 7 日预报一律用 `<table>` + `table-layout:fixed`。
-- **不用 `fetch` / ES6**：交互全部是 `<a href>` 和 GET 表单；动作走 `/kindle/act/*` 执行后 302 回跳，否则带参数的 URL 会被 `meta refresh` 反复提交。
+- **不用 `fetch` / ES6**：交互只有 `<a href>`、GET 表单、`onclick` 跳转；动作走 `/kindle/act/*` 执行后 302 回跳，否则带参数的 URL 会被 `meta refresh` 反复提交。
 - **时间不读设备时钟**：服务端把本地墙钟按 UTC 数值注入 `BASE`，浏览器全部用 `getUTC*` 读取；设备时钟只用来算「经过了多少毫秒」。这样 Kindle 设成 UTC 或时间不准也显示北京时间。
 - **只有天气整页刷新**：主界面不设 `meta refresh`，天气 `iframe` 自己按 `ui_refresh` 刷新，时钟靠 `setInterval(tick,1000)` 局部更新。
 - **字号按宽度算**：`k = innerWidth / 758`，时钟再按可视高度封顶；不同字体宽度差异大，额外用 `offsetWidth` 限幅。
@@ -194,7 +194,7 @@ docker compose up -d --build
 
 - 服务是**纯局域网 HTTP、无鉴权**，不要直接暴露到公网；需要外网访问请自行加反向代理与认证。
 - 浏览器顶部工具栏是系统 UI，网页无法隐藏，只能靠设备端系统命令。
-- 大时钟页的旋转横屏依赖 WebKit 的 `-webkit-transform`；检测不到时会自动退回竖版（仍不溢出），此时「旋转」链接无效。
+- 大时钟页的旋转横屏依赖 WebKit 的 `-webkit-transform`；检测不到时会自动退回竖版（仍不溢出），此时旋转图标无效。
 - 浏览器模式**无法阻止系统自动休眠**：网页管不到电源，需要搜索框 `~ds` 或 root 的 `preventScreenSaver`（`kindle/awake.sh`），见[部署文档](docs/deployment.md)的「防止自动休眠」一节。
 - Kindle 休眠后 JS 会暂停，但时钟基准来自服务器，唤醒或刷新后会立刻校准。
 - 天气依赖 Open-Meteo 可访问；网络断开时会复用 `weather_cache.json` 里的上次结果。
@@ -206,11 +206,11 @@ docker compose up -d --build
 ├── app.py                  FastAPI 服务：页面 / API / 月历 / 农历 / 时钟基准
 ├── weather.py              Open-Meteo 天气与地理编码
 ├── panel_render.py         Pillow 单色 PNG 渲染（图片屏模式）
-├── make_icons.py           QWeather Icons → 本地黑白 PNG（离线生成，可选）
+├── make_icons.py           QWeather Icons → 本地黑白 PNG + 自绘旋转图标（离线生成，可选）
 ├── config.example.json     配置样例
 ├── requirements.txt
 ├── Dockerfile / docker-compose.yml / .dockerignore
-├── icons/                  24 个黑白天气图标 + 设置齿轮
+├── icons/                  24 个黑白天气图标 + 设置齿轮 + 旋转图标
 ├── fonts/                  Orbitron / DSEG7 时钟字体
 ├── kindle/                 设备端脚本（图片屏、开机钩子、全屏、防休眠 awake.sh）
 ├── scripts/start_windows.bat
