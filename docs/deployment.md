@@ -97,7 +97,7 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
 | 文件 | 来源 | 作用 |
 |---|---|---|
 | `sidecard_local.sh` | `kindle/sidecard_local.sh` | 主循环：拉状态、拉图片、`eips` 刷屏、上报心跳 |
-| `emergency.sh` | `kindle/emergency.sh` | 越狱开机 hook，后台拉起主循环 |
+| `emergency.sh` | `kindle/emergency.sh` | 越狱开机 hook，后台拉起主循环 / `fullscreen.sh` / `awake.sh` |
 | `sidecard.host` | 由 `kindle/sidecard.host.example` 改名 | 一行服务器地址，如 `http://192.168.1.100:9878` |
 | `sidecard.png` | 服务生成的 `frame.png` | 断网时的本地兜底图 |
 
@@ -117,7 +117,7 @@ docker restart kindle-panel       # 依赖没变时不需要重新 build
 
 ## 4. 隐藏浏览器工具栏 / 状态栏（系统级，谨慎）
 
-网页做不到，只能改 Kindle 系统行为。不同固件可用工具不同，`kindle/fullscreen.sh` 会先探测再执行，并把结果写到 `/mnt/us/fullscreen.log`，插 USB 后可查看。
+网页做不到，只能改 Kindle 系统行为。不同固件可用工具不同，`kindle/fullscreen.sh` 会先探测再执行，并把结果写到 `/mnt/us/fullscreen.log`，插 USB 后可查看。把它放在 USB 盘根目录后，开机 hook `emergency.sh` 会自动后台运行它；该脚本默认只启用 `altChrome` 模式 1（工具栏平时隐藏、双指呼出），只有额外放置 `fullscreen.enable` 才会去禁用系统状态栏。
 
 | 手段 | 说明 | 风险 |
 |---|---|---|
@@ -140,16 +140,16 @@ Kindle 闲置约 10 分钟会进屏保、随后深度休眠，时钟和天气就
 
 `~ds` 是不改动设备的最快验证方式：开启后连按电源键也不会锁屏。如果无效（部分固件取消了这条命令），走 root 方案。
 
-root 方案可用仓库里的 `kindle/awake.sh`：
+root 方案可用仓库里的 `kindle/awake.sh`。`emergency.sh` 开机 hook 已经默认拉起它，只要文件存在即可，无需再改脚本：
 
 ```bash
-# 1. 把 awake.sh 放到 Kindle 盘根目录 /mnt/us/
-# 2. 放一个空的标记文件
+# 1. 把 emergency.sh 与 awake.sh 放到 Kindle 盘根目录 /mnt/us/
+# 2. 放一个空的标记文件（删掉它即恢复休眠）
 touch /mnt/us/awake.enable
-# 3. 在 emergency.sh 里取消注释 awake.sh 那行启动命令,重启 Kindle
+# 3. 重启 Kindle,emergency.sh 会自动后台拉起 awake.sh
 ```
 
-脚本每 60 秒补设一次属性（`preventScreenSaver` 是运行时值，状态切换或重启会被清零），日志在 `/mnt/us/awake.log`。删掉 `awake.enable` 就会把属性设回 `0` 并自动退出。查看当前电源状态：
+脚本每 60 秒补设一次属性（`preventScreenSaver` 是运行时值，状态切换或重启会被清零），日志在 `/mnt/us/awake.log`。删掉 `awake.enable` 就会把属性设回 `0` 并自动退出。注意图片屏模式 `sidecard_local.sh` 退出时会把该属性设回 `0`，`awake.sh` 会在下一个 60 秒周期内补设回来，不影响常亮（休眠阈值约 10 分钟）。查看当前电源状态：
 
 ```bash
 lipc-get-prop com.lab126.powerd status

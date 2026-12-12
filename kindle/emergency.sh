@@ -14,8 +14,18 @@ else
     echo "$(date) sidecard_local.sh NOT FOUND" >> "$LOG"
 fi
 
-# 可选:保持屏幕常亮(需要 /mnt/us/awake.enable),见 docs/deployment.md
-# 浏览器模式想长期挂着不休眠时,把下面这行的注释去掉:
-# /bin/sh /mnt/us/awake.sh >> "$LOG" 2>&1 &
+# 隐藏浏览器工具栏:altChrome 模式 1(双指呼出,平时隐藏)
+# 只有存在 /mnt/us/fullscreen.enable 时才额外禁用系统状态栏,默认跳过
+if [ -f /mnt/us/fullscreen.sh ]; then
+    /bin/sh /mnt/us/fullscreen.sh >> "$LOG" 2>&1 &
+    echo "$(date) launched fullscreen.sh pid=$!" >> "$LOG"
+fi
+
+# 保持屏幕常亮:仅在存在 /mnt/us/awake.enable 时生效,删掉标记即恢复休眠
+# 见 docs/deployment.md「防止自动休眠」
+if [ -f /mnt/us/awake.sh ]; then
+    /bin/sh /mnt/us/awake.sh >> "$LOG" 2>&1 &
+    echo "$(date) launched awake.sh pid=$!" >> "$LOG"
+fi
 
 exit 0

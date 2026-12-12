@@ -81,7 +81,7 @@ docker compose up -d --build
 3. 存为书签，以后一键打开；
 4. 右上角齿轮进入设置页，可改城市、天气刷新间隔、时钟字体。
 
-**这一步不需要越狱、不需要装任何东西。** 浏览器自带顶部工具栏属于 Kindle 系统 UI，网页无法用代码隐藏；`kindle/fullscreen.sh` 里提供了系统级的探测与隐藏思路（需 root），详见 [部署与设备端文档](docs/deployment.md)。
+**这一步不需要越狱、不需要装任何东西。** 浏览器自带顶部工具栏属于 Kindle 系统 UI，网页无法用代码隐藏；`kindle/fullscreen.sh` 里提供了系统级的探测与隐藏方案（需 root），已越狱设备把它放进 USB 盘根目录、重启后由开机 hook 自动运行，详见 [部署与设备端文档](docs/deployment.md)。
 
 ## 多台设备 / 不同城市
 
